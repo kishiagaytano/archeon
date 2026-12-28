@@ -1,317 +1,52 @@
-# Archeon
+<div align="center">
 
-Engineering teams are good at preserving code. They are much worse at preserving the reasoning behind the code.
+# Archeon: Why Does This Code Exist?
 
-Archeon is a developer memory tool powered by Cognee. It is designed to answer the questions ordinary code search cannot:
+A developer memory tool that reconstructs the reasoning behind a codebase.
+It reads commits, pull requests, issues and docs, builds a decision graph with Cognee,
+and answers "why" questions with a confidence level and links back to the evidence.
 
-- Why did we switch from Redis to PostgreSQL?
-- Why was FastAPI chosen over Flask?
-- What alternatives did the team reject?
-- Which PR introduced this architectural decision?
+[![Website](https://img.shields.io/badge/Website-live-7C3AED?style=flat-square&logo=githubpages&logoColor=white)](https://kishiagaytano.github.io/archeon/)
+![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)
+![Cognee](https://img.shields.io/badge/Memory-Cognee-16A34A?style=flat-square)
+![Typer and Rich](https://img.shields.io/badge/CLI-Typer_%2B_Rich-2563EB?style=flat-square)
+![Pydantic](https://img.shields.io/badge/Schema-Pydantic-E92063?style=flat-square&logo=pydantic&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-73_passing-16A34A?style=flat-square)
+[![Licence: MIT](https://img.shields.io/badge/Licence-MIT-475569?style=flat-square)](LICENSE)
 
-The goal is not to explain what the code does. The goal is to reconstruct why engineering decisions were made, with citations back to commits, PRs, issues, and docs.
+*Built for the Cognee open-source hackathon · July 2026*
 
-**🌐 Live demo:** [kishiagaytano.github.io/archeon](https://kishiagaytano.github.io/archeon/)
+</div>
 
-## Installation
+---
 
-### Prerequisites
+## Overview
 
-- **Python 3.10+**
-- **git** on your PATH (required for commit extraction from local clones)
-- Network access for GitHub PR extraction (optional)
-- **Your own LLM provider key _or_ Cognee Cloud account** — required to build the
-  decision graph (`cognify`) and answer `archeon why`. Archeon ships **no** key;
-  you set your own via `LLM_API_KEY` or `COGNEE_BASE_URL` + `COGNEE_API_KEY`
-  (see [Environment variables](#environment-variables)). Graph creation is billed
-  to whichever key you configure.
+| | |
+|---|---|
+| **The problem** | Teams are good at preserving code and much worse at preserving the reasoning behind it. Code search shows what changed, not why. |
+| **The solution** | A command-line tool that turns a repository's history into a **decision graph**, then answers questions such as *"Why did we replace Redis with PostgreSQL?"* |
+| **Evidence** | Every stored piece keeps a tag for its source, so an answer can point to the commit, pull request, issue or decision record behind it. |
+| **Honesty** | Each answer is marked **cited**, **inferred** or **unknown**. When nothing is found, Archeon reports a gap. |
+| **Upkeep** | It can forget decisions tied to deleted files, take feedback, find gaps and draft missing decision records. |
+| **Works without a key** | Extracting history, finding gaps and drafting records run offline. Building the graph and asking `why` need an LLM key. |
 
-> **Note:** Extract-only mode (`archeon ingest <repo> --extract-only`) needs **no
-> key** and writes JSONL for free. The API key is only needed once you build the
-> graph or run queries.
+Diagram colours:
+![Sources](https://img.shields.io/badge/Sources-475569?style=flat-square)
+![Ingestion](https://img.shields.io/badge/Ingestion-2563EB?style=flat-square)
+![Memory](https://img.shields.io/badge/Memory-16A34A?style=flat-square)
+![Query](https://img.shields.io/badge/Query-7C3AED?style=flat-square)
+![Lifecycle](https://img.shields.io/badge/Lifecycle-FF9900?style=flat-square)
 
-> **Testing / evaluation:** Don't have a key and just want to try the full
-> graph + `archeon why` flow? You can **request a temporary testing LLM API key**
-> by [opening a GitHub issue](https://github.com/kishiagaytano/archeon/issues/new)
-> or emailing [jhezraang@gmail.com](mailto:jhezraang@gmail.com). The key is shared
-> privately for evaluation only — please don't commit it or share it further.
+---
 
-### Install
+## Demo
 
-```powershell
-git clone https://github.com/kishiagaytano/archeon.git
-cd archeon
-python -m venv .venv
-.\.venv\Scripts\activate
-pip install -e ".[cognee,lifecycle,dev]"
-```
+Real output from the bundled sample project, with **no API key**: extract its history, check for gaps, delete a file and see it flagged, then draft a decision record. Typing and waiting time are shortened.
 
-For **extract-only** development (JSONL output, no Cognee), the base install is enough:
+![Archeon demo: ingest, gaps, a deleted file flagged, and a drafted decision record](docs/demo/archeon-demo.gif)
 
-```powershell
-pip install -e ".[dev]"
-```
-
-### Verify ingestion setup (keyless)
-
-These steps confirm extractors and the ingest pipeline work **without** an LLM key:
-
-```powershell
-archeon status
-archeon ingest demo/atlas-api --extract-only
-```
-
-Expected: **27 records** extracted, JSONL written to `.archeon/extracts/atlas-api/all.jsonl`.
-
-Run the ingestion test suite:
-
-```powershell
-python -m pytest tests/test_git_extractor.py tests/test_pr_extractor.py tests/test_readme_extractor.py tests/test_jsonl_io.py tests/test_ingest_pipeline.py -q
-```
-
-Try a real git repository (clone first — git extractor needs a `.git` directory):
-
-```powershell
-git clone https://github.com/randreitomas/tamsi_ai.git .test-repos/tamsi_ai
-archeon ingest .test-repos/tamsi_ai --github randreitomas/tamsi_ai --extract-only
-```
-
-Re-run with only new commits:
-
-```powershell
-archeon ingest .test-repos/tamsi_ai --incremental
-```
-
-Run extractors individually (optional):
-
-```powershell
-python -m archeon.extractors.git_extractor .test-repos/tamsi_ai -o .archeon/commits.jsonl
-python -m archeon.extractors.readme_extractor demo/atlas-api -o .archeon/readme.jsonl
-python -m archeon.extractors.pr_extractor kishiagaytano/archeon -o .archeon/prs.jsonl
-```
-
-### Full ingest (Cognee remember)
-
-To write into Cognee and build the lifecycle index for `archeon forget`, install
-the Cognee extra and provide a provider key:
-
-```powershell
-pip install -e ".[cognee,dev]"
-$env:LLM_API_KEY = "sk-..."
-archeon ingest demo/atlas-api
-```
-
-Or use Cognee Cloud:
-
-```powershell
-$env:COGNEE_BASE_URL = "https://<tenant>.aws.cognee.ai"
-$env:COGNEE_API_KEY = "<cloud-api-key>"
-archeon ingest demo/atlas-api
-```
-
-Outputs after a live ingest:
-
-- `.archeon/extracts/<repo>/all.jsonl` — extracted records
-- `.archeon/extracts/<repo>/lifecycle_index.json` — file → memory handle map (for lifecycle)
-- `.archeon/state/<repo>.json` — incremental ingest checkpoint
-
-### Environment variables
-
-| Variable | Purpose |
-|----------|---------|
-| `COGNEE_BASE_URL` + `COGNEE_API_KEY` | Route memory operations to a Cognee Cloud tenant |
-| `LLM_API_KEY` | Required for local/direct-provider `cognify` / search when not using Cognee Cloud |
-| `GITHUB_TOKEN` | Higher GitHub API rate limits for PR/issue extraction (60/hr unauthenticated) |
-| `ARCHEON_DATASET` | Cognee dataset name (default: `archeon`) |
-
-### Verify Cognee + lifecycle (full stack)
-
-```powershell
-python -m archeon.verify_cognee
-python scripts/demo_lifecycle.py
-```
-
-## Quick Start
-
-```powershell
-archeon status
-archeon ingest demo/atlas-api --extract-only
-archeon ingest demo/atlas-api
-archeon why archeon/cli.py
-```
-
-`demo/atlas-api` is a synthetic fixture (not a git repo) with deliberate decision history. For a real repository:
-
-```powershell
-git clone https://github.com/randreitomas/tamsi_ai.git .test-repos/tamsi_ai
-archeon ingest .test-repos/tamsi_ai --github randreitomas/tamsi_ai --extract-only
-```
-
-Re-run with only new commits:
-
-```powershell
-archeon ingest .test-repos/tamsi_ai --incremental
-```
-
-## CLI Commands
-
-| Command | Description |
-|---------|-------------|
-| `archeon ingest <repo>` | Extract history → JSONL → `cognee.remember()` |
-| `archeon ingest <repo> --extract-only` | Write JSONL only (no Cognee) |
-| `archeon ingest <repo> --incremental` | Only process new commits since last run |
-| `archeon ingest <repo> --github owner/repo` | Include GitHub PRs and linked issues |
-| `archeon why <file>` | Explain why code exists (query engine) |
-| `archeon why -q "<question>"` | Ask a free-text decision question directly |
-| `archeon gaps` | List undocumented / orphaned decisions (lifecycle orphan detection) |
-| `archeon recover <id>` | Draft an ADR for a decision id from `archeon gaps` (lifecycle ADR recovery) |
-| `archeon forget <file>` | Forget decision nodes tied to a removed file (forget-on-delete) |
-| `archeon feedback <id> <up\|down>` | Apply up/down feedback to a decision node (improve-on-feedback) |
-| `archeon status` | CLI + Cognee availability + lifecycle counters |
-
-## Data Sources
-
-Archeon ingests engineering reasoning from multiple extractors. Each emits newline-delimited JSON matching `{source, content, metadata}` (see `SCHEMA.md`).
-
-| Source | Extractor | What it captures | Confidence |
-|--------|-----------|------------------|------------|
-| **Git commits** | `git_extractor.py` | Hash, author, date, message, files changed, diff summary | `cited` |
-| **Pull requests** | `pr_extractor.py` | PR body, review comments, reviews, linked issues (GitHub API) | `cited` |
-| **Issues** | `pr_extractor.py` | Issue title/body linked from PRs | `cited` |
-| **README** | `readme_extractor.py` | README sections split by heading | `cited` |
-| **ADRs / docs** | `fixture_loader.py` | `docs/*.md`, `history/*.md` decision writeups | `cited` |
-| **Code comments** | `readme_extractor.py` | Inline `#` / `//` / docstring rationale in source files | `inferred` |
-| **Demo fixtures** | `fixture_loader.py` | `history/commits.jsonl` with explicit `why` fields | `cited` |
-
-### Ingestion pipeline
-
-```text
-repo path
-   ├─ git_extractor        (if .git exists)
-   ├─ readme_extractor     (README + comments)
-   ├─ fixture_loader         (demo/history markdown + commits.jsonl)
-   └─ pr_extractor         (if --github or origin remote detected)
-          ↓
-   ingest_pipeline.py
-     • source-aware chunking
-     • metadata tags: source_type, confidence_tier, timestamp, author
-     • writes .archeon/extracts/<repo>/*.jsonl
-          ↓
-   memory.remember_with_receipts_sync()  → Cognee + lifecycle_index.json
-```
-
-### Edge cases handled
-
-- Repositories **without PRs** — ingest continues; PR extractor returns zero records
-- **Empty commits** — skipped when there is no message and no text files changed
-- **Binary files** — filtered out of commit file lists
-- **Merge commits** — included with `is_merge: true` in metadata
-- **Non-git demo repos** — falls back to `history/commits.jsonl` fixture
-
-### Run extractors individually
-
-```powershell
-python -m archeon.extractors.git_extractor . -o .archeon/commits.jsonl
-python -m archeon.extractors.readme_extractor demo/atlas-api -o .archeon/readme.jsonl
-python -m archeon.extractors.pr_extractor kishiagaytano/archeon -o .archeon/prs.jsonl
-```
-
-## Demo: Atlas API
-
-The `demo/atlas-api` fixture tells the story of a team building a session service:
-
-1. Flask prototype → Redis sessions → persistence problems → PostgreSQL → FastAPI migration
-
-It includes commits with `why` fields, PR descriptions, issues, and ADR-style architecture notes.
-
-## Project Structure
-
-```text
-archeon/
-|-- archeon/
-|   |-- cli.py
-|   |-- ingest_pipeline.py
-|   |-- fixture_loader.py
-|   |-- memory.py
-|   |-- schema.py
-|   |-- query_engine.py
-|   |-- extractors/
-|   |   |-- git_extractor.py
-|   |   |-- pr_extractor.py
-|   |   |-- readme_extractor.py
-|   |   `-- jsonl_io.py
-|   `-- lifecycle/         
-|-- demo/atlas-api/
-|-- scripts/
-|-- tests/
-|-- SCHEMA.md
-`-- pyproject.toml
-```
-
-## Cognee Flow
-
-```text
-Git + PRs + issues + docs
-        |
-        v
-remember()
-        |
-        v
-Decision graph
-        |
-        v
-recall()
-        |
-        v
-Answer with commit/PR citations
-```
-
-## How It Works
-
-Archeon has two halves: **ingestion** (write side) turns a repo's history into a
-decision graph, and the **query engine** (read side) answers questions against
-it with confidence-scored citations.
-
-### 1. From history to a decision graph
-
-Extractors emit `{source, content, metadata}` records; `ingest_pipeline.py`
-chunks them per source type and calls `memory.remember()`, which hands them to
-Cognee. Cognee's `cognify()` uses an LLM to extract a typed graph — `Decision`,
-`Context`, `Consequence`, `CodeFile`, `Evidence` nodes joined by
-`MOTIVATED_BY`, `RESULTED_IN`, `AFFECTS_FILE`, and `CITED_IN` edges (full spec
-in [`SCHEMA.md`](SCHEMA.md)). `remember()` also stamps each chunk with a
-`[source=... locator=...]` header so provenance survives into the store.
-
-### 2. From a question to a cited answer
-
-`archeon why "<question>"` runs `query_engine.query()`, which does a **two-pass
-retrieval** against Cognee and shapes the result:
-
-```text
-question
-   ├─ pass 1: GRAPH_COMPLETION  → synthesized natural-language answer
-   └─ pass 2: CHUNKS            → raw source chunks (carry [source=...] headers)
-          ↓
-   assemble → QueryResult{ question, answer, confidence, sources }
-```
-
-- The **answer** comes from the graph-completion pass (hybrid graph + vector).
-- The **citations** come from the chunks pass, parsed back out of the headers.
-- If the completion pass is empty or errors, the engine **falls back** to the
-  chunk text (vector-only) at lower confidence; if nothing comes back at all it
-  reports an `unknown` gap instead of crashing.
-
-### 3. Confidence hierarchy
-
-Every answer is tagged `cited > inferred > unknown`:
-
-| Tier | When | CLI badge |
-|------|------|-----------|
-| **cited** | Backed by recovered `Evidence` (commit / PR / ADR / issue) | `[cited]` |
-| **inferred** | Answer synthesized from the graph, no attributable source | `[inferred]` |
-| **unknown** | No memory found — a gap | `[unknown]` |
-
-Example output:
+With a key, `archeon why` answers in plain language. For the sample project, an answer carries this information:
 
 ```text
 [cited] Why did we replace Redis with PostgreSQL?
@@ -324,14 +59,286 @@ Sources:
   - pull_request PR-4
 ```
 
-Try the full demo query set (10+ questions) once the demo repo is ingested:
+See the [website](https://kishiagaytano.github.io/archeon/) for a short tour.
 
-```powershell
-python scripts/query_demo.py
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph SRC["Repository history"]
+        G["Git commits"]
+        P["Pull requests<br/>and issues"]
+        D["README, decision records,<br/>code comments"]
+    end
+
+    G & P & D --> X["Extractors<br/>one record format"]
+    X --> C["Ingestion pipeline<br/>chunk + tag the source"]
+    C --> J[("JSONL extracts<br/>.archeon/")]
+    C --> M["memory.py<br/>the only link to Cognee"]
+    M <--> K[("Cognee<br/>graph + vectors<br/>local or Cloud")]
+
+    U([Developer]) -->|archeon why| Q["Query engine"]
+    Q -->|"1 · answer"| M
+    Q -->|"2 · citations"| M
+    Q --> A{{"cited · inferred · unknown"}}
+    A --> U
+
+    J --> L["gaps · recover"]
+    M <--> F["forget · feedback"]
+
+    classDef src fill:#475569,stroke:#1E293B,color:#FFFFFF
+    classDef ing fill:#2563EB,stroke:#1E40AF,color:#FFFFFF
+    classDef mem fill:#16A34A,stroke:#166534,color:#FFFFFF
+    classDef qry fill:#7C3AED,stroke:#5B21B6,color:#FFFFFF
+    classDef life fill:#FF9900,stroke:#B36B00,color:#111827
+    classDef user fill:#F8FAFC,stroke:#475569,color:#111827
+
+    class G,P,D src
+    class X,C,J ing
+    class M,K mem
+    class Q,A qry
+    class L,F life
+    class U user
+    style SRC fill:none,stroke:#475569,stroke-width:2px,stroke-dasharray:6 4
 ```
 
-## AI Assistance Disclosure
+### The decision graph
 
-This project was developed with assistance from AI coding tools, including Claude and Cursor. These tools were used to support brainstorming, code generation, debugging, documentation refinement, UI/UX iteration, and implementation assistance.
+| Node | Meaning | Linked by |
+|---|---|---|
+| **Decision** | A choice the team made | |
+| **Context** | What motivated it | Decision → `MOTIVATED_BY` → Context |
+| **Consequence** | What came out of it | Decision → `RESULTED_IN` → Consequence |
+| **CodeFile** | A file it changed | Decision → `AFFECTS_FILE` → CodeFile |
+| **Evidence** | The commit, pull request, issue or document that proves it | Evidence → `CITED_IN` → Decision |
 
-All architecture, engineering decisions, integrations, testing, and final code were reviewed, validated, and integrated by the team before submission.
+Full details are in [`SCHEMA.md`](SCHEMA.md) and [`ARCHITECTURE.md`](ARCHITECTURE.md).
+
+### How a question is answered
+
+| Pass | What it does | What it gives |
+|:-:|---|---|
+| 1 | Searches the graph and writes an answer | The explanation |
+| 2 | Fetches the original stored pieces, with their source tags | The citations |
+
+If the first pass comes back empty, the engine uses the stored text instead. If both do, it reports a gap instead of failing.
+
+### Confidence levels
+
+| Level | When |
+|---|---|
+| **cited** | At least one commit, pull request, issue or document was found behind the answer. |
+| **inferred** | There is an answer, but no source to point to. |
+| **unknown** | Nothing was found, so this is a gap in the project's memory. |
+
+---
+
+## Commands
+
+| Command | What it does | Needs a key |
+|---|---|:-:|
+| `archeon status` | Shows what is installed and what has been ingested | No |
+| `archeon ingest <repo> --extract-only` | Extracts history to JSONL files | No |
+| `archeon gaps` | Lists undocumented decisions | No |
+| `archeon gaps --repo-root <repo>` | Also lists files that decisions mention but no longer exist | No |
+| `archeon recover <id>` | Drafts a decision record from one decision | No |
+| `archeon ingest <repo>` | Extracts history and builds the decision graph | **Yes** |
+| `archeon why <file>` | Explains why a file exists | **Yes** |
+| `archeon why -q "<question>"` | Answers a question in plain language | **Yes** |
+| `archeon forget <file>` | Forgets decisions tied to a removed file | **Yes** |
+| `archeon feedback <id> <up\|down>` | Records whether a decision was useful | **Yes** |
+
+`forget` and `feedback` also depend on what the installed Cognee version supports. When it can't do something, Archeon says so.
+
+Useful options for `ingest`: `--github owner/repo` adds pull requests and issues, and `--incremental` reads only commits added since the last run. Run `archeon <command> --help` for the rest.
+
+---
+
+## What it reads
+
+| Source | What is captured | Marked as |
+|---|---|:-:|
+| **Git commits** | Hash, author, date, message, files changed and a summary of the diff | cited |
+| **Pull requests** | Description, reviews and review comments, from the GitHub API | cited |
+| **Issues** | Title and body, when a pull request links to them | cited |
+| **README and docs** | Each section, split by heading | cited |
+| **Decision records** | Each record in `docs/` | cited |
+| **Code comments** | Comments and docstrings that explain a choice | inferred |
+
+Every source is written in one format, `{source, content, metadata}`. Repositories without pull requests, empty commits, binary files and merge commits are all handled.
+
+---
+
+## Running the project
+
+> **Prerequisites:** Python 3.10+ and git. To build the graph and ask questions, you also need your own LLM key or a Cognee Cloud account. Archeon ships no key, and usage is billed to whichever key you set.
+
+<details open>
+<summary><b>1 · Install and try it</b> (no key)</summary>
+
+```bash
+git clone https://github.com/kishiagaytano/archeon.git
+cd archeon
+python -m venv .venv
+source .venv/bin/activate                # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+
+cp -r demo/atlas-api ../atlas-api        # copy the sample out of this repository
+archeon ingest ../atlas-api --extract-only
+archeon gaps
+archeon recover adr-003-replace-redis-with-postgresql
+```
+
+You should see **26 records** and no gaps.
+
+Copy the sample out first, as shown. Inside this repository, git picks up Archeon's own commits in place of the sample's.
+</details>
+
+<details>
+<summary><b>2 · Build the graph and ask why</b> (needs a key)</summary>
+
+```bash
+pip install -e ".[cognee,lifecycle,dev]"
+
+export LLM_API_KEY="..."                 # PowerShell: $env:LLM_API_KEY = "..."
+python -m archeon.verify_cognee          # checks the connection
+
+archeon ingest ../atlas-api
+archeon why -q "Why did we replace Redis with PostgreSQL?"
+python scripts/query_demo.py             # 12 sample questions
+```
+
+For Cognee Cloud, set `COGNEE_BASE_URL` and `COGNEE_API_KEY`. Some steps can still use your own LLM key, see [known issue 4](KNOWN_ISSUES.md).
+</details>
+
+<details>
+<summary><b>3 · Use it on your own repository</b></summary>
+
+```bash
+archeon ingest path/to/repo --github owner/repo --extract-only   # preview, no key
+archeon ingest path/to/repo --github owner/repo                  # build the graph
+archeon ingest path/to/repo --incremental                        # later, new commits only
+archeon why path/to/repo/src/some_file.py
+```
+
+Set `GITHUB_TOKEN` for higher GitHub API limits. Without one, GitHub allows 60 requests an hour.
+</details>
+
+<details>
+<summary><b>4 · Run the tests</b></summary>
+
+```bash
+python -m pytest                         # 73 tests, no key needed
+python scripts/demo_lifecycle.py         # forget, feedback, gaps and drafts in one run
+```
+</details>
+
+### Settings
+
+| Variable | Purpose |
+|---|---|
+| `LLM_API_KEY` | Your LLM provider key |
+| `COGNEE_BASE_URL`, `COGNEE_API_KEY` | Use Cognee Cloud |
+| `GITHUB_TOKEN` | Higher limits when reading pull requests and issues |
+| `ARCHEON_DATASET` | Name of the memory to read and write (default `archeon`) |
+| `ARCHEON_COGNEE_HOME` | Where local memory is stored (default `~/.acg`) |
+
+The model and embedding settings are in [`ARCHITECTURE.md`](ARCHITECTURE.md). Never commit a key.
+
+---
+
+## Testing
+
+| Area | Tests |
+|---|:-:|
+| Query engine | 16 |
+| Ingestion and extractors | 19 |
+| Memory layer and schema | 16 |
+| Lifecycle: forget, feedback, gaps, drafts, watcher | 21 |
+| Command line | 1 |
+| **Total** | **73** |
+
+The tests use stand-ins for Cognee, so they check Archeon's own logic. They do not measure the quality of live answers.
+
+---
+
+## Design notes
+
+| Decision | Reason |
+|---|---|
+| **One module talks to Cognee** | Cognee's interface changes between versions, so only `memory.py` has to change with it. |
+| **Two searches per question** | A written answer has no sources and raw pieces have no explanation. Combining them gives both, at the cost of a second request. |
+| **Source tags stored inside the text** | They survive Cognee's processing, so citations can be read back out. |
+| **Questions never crash** | If a search fails, you get a weaker answer or a reported gap. |
+| **Gaps and drafts read the saved extracts** | They work offline and cost nothing. |
+| **Check what Cognee supports before using it** | Archeon reports "unsupported" instead of pretending a change worked. |
+
+---
+
+## Limits
+
+| Limit | What it means |
+|---|---|
+| **Citations need a clean, complete ingest** | A partial or reused memory can leave good answers marked "inferred". |
+| **Free LLM tiers are slow** | Building the graph makes many calls and can use up a daily quota. |
+| **Drafts need a person** | `recover` fills a template from what was recorded and can cut long text short. |
+| **Only what was written down** | If nobody recorded a reason, Archeon can only report the gap. |
+
+More detail and workarounds are in [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md).
+
+---
+
+## Project structure
+
+```text
+archeon/
+├── archeon/
+│   ├── cli.py                 commands and terminal output
+│   ├── extractors/            git, pull requests, README and code comments
+│   ├── fixture_loader.py      decision records and sample history
+│   ├── ingest_pipeline.py     extract, chunk, tag and remember
+│   ├── memory.py              the only link to Cognee
+│   ├── query_engine.py        two-pass answers with confidence
+│   ├── schema.py              decision graph types
+│   ├── lifecycle/             forget, feedback, gaps, drafts and file watcher
+│   └── verify_cognee.py       connection check
+├── demo/atlas-api/            sample project with a planned decision history
+├── scripts/                   lifecycle and question demos
+├── tests/                     73 tests
+├── site/                      website (GitHub Pages)
+├── docs/demo/                 demo recording
+├── ARCHITECTURE.md · SCHEMA.md · KNOWN_ISSUES.md
+└── pyproject.toml · LICENSE
+```
+
+---
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `Cognee is not installed` | Run `pip install -e ".[cognee]"`. |
+| `why` times out | Check your LLM key and quota, or raise the limit with `--timeout 60`. |
+| Answers stay "inferred" | Set `CACHING=false`, point `ARCHEON_COGNEE_HOME` at a new folder and ingest again. |
+| LanceDB "Spill" error | Use an embedding model with 3,072 dimensions, such as `openai/text-embedding-3-large`. |
+| "Could not set lock on file" | An earlier run is still holding the database. Close it, or use a new `ARCHEON_COGNEE_HOME`. |
+| The sample shows more than 26 records | It was read inside this repository. Copy it out first, as in step 1. |
+| Few or no pull requests | GitHub's limit was probably reached. Set `GITHUB_TOKEN`. |
+
+---
+
+## Development note
+
+AI coding tools helped with brainstorming, code, debugging, documentation and interface work. The team reviewed, tested and integrated the final code, and made the architecture and engineering decisions.
+
+---
+
+<div align="center">
+
+**Built with** [Cognee](https://www.cognee.ai/) · [Typer](https://typer.tiangolo.com/) · [Rich](https://github.com/Textualize/rich) · [Pydantic](https://docs.pydantic.dev/)
+
+MIT licensed, see [LICENSE](LICENSE)
+
+</div>
